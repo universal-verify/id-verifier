@@ -6,6 +6,7 @@ export { TrustList, UntrustedReason } from 'trusted-issuer-registry';
 export const InvalidReason = {
     MSO_NOT_YET_VALID: 'mso_not_yet_valid',
     MSO_EXPIRED: 'mso_expired',
+    MSO_INVALID_DIGEST_ALGORITHM: 'mso_invalid_digest_algorithm',
     ISSUER_AUTH_SIGNATURE_INVALID: 'issuer_auth_signature_invalid',
     DOCUMENT_SIGNER_CERTIFICATE_MISSING: 'document_signer_certificate_missing',
     DEVICE_AUTH_FAILED: 'device_auth_failed',

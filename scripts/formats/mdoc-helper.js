@@ -4,6 +4,9 @@ import { parseX5Chain, x509ToWebCryptoKey } from '../certificate-helper.js';
 import { verifyCoseSign1, coseKeyToWebCryptoKey } from '../cose-helper.js';
 import { base64urlToUint8Array } from '../utils.js';
 
+//ISO/IEC 18013-5:2021 9.1.2.5
+const DIGEST_ALGORITHMS = ['SHA-256', 'SHA-384', 'SHA-512'];
+
 export const decodeVpToken = async (vp_token) => {
     const uint8Array = base64urlToUint8Array(vp_token);
     const decoded = await cbor2.decode(uint8Array);
@@ -19,7 +22,7 @@ export const verifyDocument = async (document, sessionTranscript) => {
     if(!valid) invalidReasons.push(invalidReason);
     const deviceValid = await verifyDeviceAuth(deviceSigned, issuerAuthPayload, sessionTranscript);
     if(!deviceValid) invalidReasons.push(InvalidReason.DEVICE_AUTH_FAILED);
-    let claimsValid = true;
+    let claimsValid = invalidReason !== InvalidReason.MSO_INVALID_DIGEST_ALGORITHM;
     for(const namespace in nameSpaces) {
         for(const claim of nameSpaces[namespace]) {
             const claimValid = await setClaim(claims, docType, namespace, claim, issuerAuthPayload);
@@ -57,7 +60,9 @@ async function verifyIssuerAuth(issuerAuth) {
     }
 
     const now = new Date();
-    if(new Date(issuerAuthPayload.validityInfo.validFrom) > now) {
+    if(!DIGEST_ALGORITHMS.includes(issuerAuthPayload.digestAlgorithm)) {
+        invalidReason = InvalidReason.MSO_INVALID_DIGEST_ALGORITHM;
+    } else if(new Date(issuerAuthPayload.validityInfo.validFrom) > now) {
         invalidReason = InvalidReason.MSO_NOT_YET_VALID;
     } else if(new Date(issuerAuthPayload.validityInfo.validUntil) < now) {
         invalidReason = InvalidReason.MSO_EXPIRED;
@@ -134,10 +139,12 @@ async function verifyClaim(namespace, claim, issuerAuthPayload) {
     const digestId = decodedClaim.digestID;
     const digest = issuerAuthPayload.valueDigests[namespace].get(digestId);
     const encodedClaim = cbor2.encode(claim);
-    const sha256 = await crypto.subtle.digest('SHA-256', encodedClaim);
-    const sha256Uint8Array = new Uint8Array(sha256);
+    const digestAlgorithm = issuerAuthPayload.digestAlgorithm;
+    if(!DIGEST_ALGORITHMS.includes(digestAlgorithm)) return { isValid: false, decodedClaim: decodedClaim };
+    const hash = await crypto.subtle.digest(digestAlgorithm, encodedClaim);
+    const hashUint8Array = new Uint8Array(hash);
     return {
-        isValid: uint8ArrayBytewiseEqual(sha256Uint8Array, digest),
+        isValid: uint8ArrayBytewiseEqual(hashUint8Array, digest),
         decodedClaim: decodedClaim
     };
 }
