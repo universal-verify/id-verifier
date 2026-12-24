@@ -137,6 +137,7 @@ Failure codes for `processedDocuments[].invalidReasons`, used when a document fa
 
 - `MSO_NOT_YET_VALID` - MSO is not yet valid
 - `MSO_EXPIRED` - MSO is expired
+- `MSO_INVALID_DIGEST_ALGORITHM` - MSO digest algorithm is missing or unsupported
 - `ISSUER_AUTH_SIGNATURE_INVALID` - IssuerAuth signature verification failed
 - `DOCUMENT_SIGNER_CERTIFICATE_MISSING` - Document signer certificate is missing from IssuerAuth x5chain
 - `DEVICE_AUTH_FAILED` - Failed to verify device authentication

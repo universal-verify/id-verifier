@@ -11,7 +11,7 @@ import { certificateToPem, parsePemCertificate, TrustScope } from 'trusted-issue
 import * as registryExports from 'trusted-issuer-registry';
 import {
     Verifier, DocumentType, Protocol, TrustList, RevocationCheckMode,
-    UntrustedReason, generateJWK,
+    InvalidReason, UntrustedReason, generateJWK,
 } from '../scripts/id-verifier.js';
 import MDOCProtocolHelper from '../scripts/mdoc-protocol-helper.js';
 import OpenID4VPProtocolHelper from '../scripts/openid-4vp-protocol-helper.js';
@@ -66,6 +66,40 @@ for(const protocol of Object.values(Protocol)) {
             assert.equal(result.trusted, true);
             assert.deepEqual(result.claims, expectedClaims);
             assert.equal(result.processedDocuments[0].document.docType, documentType);
+        });
+    }
+
+    for(const digestAlgorithm of ['SHA-256', 'SHA-384', 'SHA-512']) {
+        test(`${protocol} verifies claim digests computed with ${digestAlgorithm}`, async () => {
+            const verifier = new Verifier({
+                trustLists: [],
+                trustedIssuerRegistry: { trustedIssuerCertificates: [certificateToPem(issuerCertificate)] },
+            });
+            const credential = await createCredentials(protocol, signerCertificate, { digestAlgorithm });
+            const result = await verifier.processCredentials(credential, params);
+            assert.equal(result.processedDocuments[0].invalidReasons, undefined);
+            assert.equal(result.valid, true);
+            assert.equal(result.claims.given_name, 'Test');
+        });
+    }
+
+    for(const [description, options, invalidReason] of [
+        ['an unsupported digest algorithm', { digestAlgorithm: 'SHA-1' }, InvalidReason.MSO_INVALID_DIGEST_ALGORITHM],
+        ['a missing digest algorithm', { msoDigestAlgorithm: {} }, InvalidReason.MSO_INVALID_DIGEST_ALGORITHM],
+        ['a digest algorithm that is not a string', { msoDigestAlgorithm: { digestAlgorithm: 256 } }, InvalidReason.MSO_INVALID_DIGEST_ALGORITHM],
+        ['SHA-256 claim digests declared as SHA-384', { msoDigestAlgorithm: { digestAlgorithm: 'SHA-384' } }, InvalidReason.CLAIM_DIGEST_MISMATCH],
+    ]) {
+        test(`${protocol} rejects ${description}`, async () => {
+            const verifier = new Verifier({
+                trustLists: [],
+                trustedIssuerRegistry: { trustedIssuerCertificates: [certificateToPem(issuerCertificate)] },
+            });
+            const claimValues = [['org.iso.18013.5.1', 'given_name', 'Test'], ['org.iso.18013.5.1', 'family_name', 'User']];
+            const credential = await createCredentials(protocol, signerCertificate, { claimValues, ...options });
+            const result = await verifier.processCredentials(credential, params);
+            assert.equal(result.valid, false);
+            assert.deepEqual(result.processedDocuments[0].invalidReasons, [invalidReason]);
+            assert.deepEqual(result.claims, { given_name: 'Test', family_name: 'User' });
         });
     }
 
@@ -433,6 +467,8 @@ async function createCredentials(protocol, certificate = signerCertificate, opti
     const {
         docType = DocumentType.MOBILE_DRIVERS_LICENSE,
         claimValues = [['org.iso.18013.5.1', 'given_name', 'Test']],
+        digestAlgorithm = 'SHA-256',
+        msoDigestAlgorithm = { digestAlgorithm },
     } = options;
     const issuerNameSpaces = {};
     const valueDigests = {};
@@ -440,13 +476,14 @@ async function createCredentials(protocol, certificate = signerCertificate, opti
         const claim = new cbor2.Tag(24, cbor2.encode({
             digestID, random: new Uint8Array(16), elementIdentifier, elementValue,
         }));
-        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', cbor2.encode(claim)));
+        const digest = new Uint8Array(await crypto.subtle.digest(digestAlgorithm, cbor2.encode(claim)));
         (issuerNameSpaces[namespace] ??= []).push(claim);
         (valueDigests[namespace] ??= new Map()).set(digestID, digest);
     }
     const signerJWK = await crypto.subtle.exportKey('jwk', signerKeyPair.publicKey);
     const payload = cbor2.encode(new cbor2.Tag(24, cbor2.encode({
         docType,
+        ...msoDigestAlgorithm,
         validityInfo: { validFrom: VALID_FROM.toISOString(), validUntil: VALID_UNTIL.toISOString() },
         deviceKeyInfo: { deviceKey: jwkToCoseKey(signerJWK) },
         valueDigests,
